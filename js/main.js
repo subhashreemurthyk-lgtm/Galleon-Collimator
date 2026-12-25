@@ -539,18 +539,23 @@ function updateCollimator(time) {
   const nozzleY = collimator.y + Math.sin(collimator.angle) * collimator.barrelLength;
   const end = getBeamEndPoint(nozzleX, nozzleY, collimator.angle);
 
-  // Spawn collimated beam particles when active
+  // Spawn parallel collimated beam particles when active
   if (collimator.power > 0.1) {
     const count = Math.floor(4 * collimator.power);
-    const spread = collimator.aperture * 0.045;
+    const beamHalfWidth = 3 + collimator.aperture * 9;
+    const cos = Math.cos(collimator.angle);
+    const sin = Math.sin(collimator.angle);
+    const perpX = -sin;
+    const perpY = cos;
+
     for (let i = 0; i < count; i++) {
-      const pAngle = collimator.angle + (Math.random() - 0.5) * spread;
+      const lateralOffset = (Math.random() * 2 - 1) * beamHalfWidth;
       const speed = 12 + Math.random() * 8;
       beamParticles.push({
-        x: nozzleX + (Math.random() - 0.5) * 4,
-        y: nozzleY + (Math.random() - 0.5) * 4,
-        vx: Math.cos(pAngle) * speed,
-        vy: Math.sin(pAngle) * speed,
+        x: nozzleX + perpX * lateralOffset,
+        y: nozzleY + perpY * lateralOffset,
+        vx: cos * speed,
+        vy: sin * speed,
         life: 1.0,
         maxDist: end.dist,
         traveled: 0,
