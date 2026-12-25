@@ -328,16 +328,19 @@ function updateAndDrawParticles(time) {
     ctx.fill();
   }
 
-  // Rising bubbles
+  // Rising bubbles (affected by gravity rotation)
+  const gx = Math.sin(gravityState.angle);
+  const gy = -Math.cos(gravityState.angle);
   for (const b of bubbles) {
-    b.y -= b.speed;
+    b.x += gx * b.speed;
+    b.y += gy * b.speed;
     b.wobble += 0.03;
     const drawX = b.x + Math.sin(b.wobble) * 1.5;
 
-    if (b.y < -10) {
-      b.y = HEIGHT + 10;
-      b.x = Math.random() * WIDTH;
-    }
+    if (b.y < -10) b.y = HEIGHT + 10;
+    if (b.y > HEIGHT + 10) b.y = -10;
+    if (b.x < -10) b.x = WIDTH + 10;
+    if (b.x > WIDTH + 10) b.x = -10;
 
     ctx.strokeStyle = `rgba(190, 240, 255, ${b.alpha})`;
     ctx.lineWidth = 1.2;
@@ -427,6 +430,22 @@ const gameState = {
   hasAdjustedAperture: false,
 };
 
+const gravityState = {
+  actionCount: 0,
+  step: 0, // 0, 1, 2, 3 -> 0°, 90°, 180°, 270°
+  angle: 0,
+  targetAngle: 0,
+};
+
+function registerAction() {
+  gravityState.actionCount += 1;
+  if (gravityState.actionCount % 5 === 0) {
+    gravityState.step = (gravityState.step + 1) % 4;
+    gravityState.targetAngle = gravityState.step * (Math.PI / 2);
+    gravityState.angle = gravityState.targetAngle;
+  }
+}
+
 // Mouse & Keyboard controls
 canvas.addEventListener('mousemove', (e) => {
   const rect = canvas.getBoundingClientRect();
@@ -446,6 +465,7 @@ canvas.addEventListener('mousedown', (e) => {
     }
     collimator.isFiring = true;
     gameState.hasFired = true;
+    registerAction();
   }
 });
 
@@ -475,14 +495,18 @@ window.addEventListener('keydown', (e) => {
     }
     collimator.isFiring = true;
     gameState.hasFired = true;
+    registerAction();
   } else if (e.code === 'ArrowUp' || e.code === 'KeyW') {
     collimator.aperture = Math.max(0.12, collimator.aperture - 0.06);
     gameState.hasAdjustedAperture = true;
+    registerAction();
   } else if (e.code === 'ArrowDown' || e.code === 'KeyS') {
     collimator.aperture = Math.min(1.0, collimator.aperture + 0.06);
     gameState.hasAdjustedAperture = true;
+    registerAction();
   } else if (e.code === 'KeyR') {
     collimator.riggingLocked = !collimator.riggingLocked;
+    registerAction();
   }
 });
 
@@ -610,12 +634,15 @@ function updateCollimator(time) {
     }
   }
 
-  // Update impact sparks
+  // Update impact sparks (affected by gravity rotation)
+  const gravX = Math.sin(gravityState.angle) * 0.04;
+  const gravY = Math.cos(gravityState.angle) * 0.04;
   for (let i = impactSparks.length - 1; i >= 0; i--) {
     const s = impactSparks[i];
     s.x += s.vx;
     s.y += s.vy;
-    s.vy += 0.04; // slight underwater drag/gravity
+    s.vx += gravX;
+    s.vy += gravY;
     s.life -= 0.04;
     if (s.life <= 0) {
       impactSparks.splice(i, 1);
@@ -901,8 +928,14 @@ function drawHUD() {
       : 'HIT — ADJUST APERTURE'
     : 'SEEKING TARGETS';
   const chargePct = activeHit ? Math.round(activeHit.charge * 100) : 0;
+  const gravDeg = gravityState.step * 90;
+  const actionsToFlip = 5 - (gravityState.actionCount % 5);
   ctx.fillStyle = activeHit && activeHit.isApertureMatched ? '#50ffa0' : '#ffd27d';
-  ctx.fillText(`${alignState}  |  Charge: ${chargePct}%  |  Score: ${gameState.score}`, 28, 57);
+  ctx.fillText(
+    `${alignState}  |  Charge: ${chargePct}%  |  Score: ${gameState.score}  |  Gravity: ${gravDeg}° (${actionsToFlip})`,
+    28,
+    57
+  );
 
   ctx.fillStyle = 'rgba(170, 220, 235, 0.78)';
   ctx.font = '11px system-ui, -apple-system, sans-serif';
