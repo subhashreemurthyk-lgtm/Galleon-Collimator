@@ -368,9 +368,13 @@ function render(time) {
 const collimator = {
   x: 135,
   y: 310,
+  targetY: 310,
+  minY: 150,
+  maxY: 520,
   angle: 0.18,
   targetAngle: 0.18,
   aperture: 0.35, // 0.15 (tight) to 1.0 (wide)
+  riggingLocked: false,
   isFiring: false,
   power: 0, // 0 to 1 ramp-up
   barrelLength: 72,
@@ -477,6 +481,8 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'ArrowDown' || e.code === 'KeyS') {
     collimator.aperture = Math.min(1.0, collimator.aperture + 0.06);
     gameState.hasAdjustedAperture = true;
+  } else if (e.code === 'KeyR') {
+    collimator.riggingLocked = !collimator.riggingLocked;
   }
 });
 
@@ -522,8 +528,20 @@ function updateCollimator(time) {
     collimator.targetAngle += 0.035;
   }
 
+  // Ballast adjustment (Q/E)
+  if (keys['KeyQ']) {
+    collimator.targetY = Math.max(collimator.minY, collimator.targetY - 4);
+  }
+  if (keys['KeyE']) {
+    collimator.targetY = Math.min(collimator.maxY, collimator.targetY + 4);
+  }
+  collimator.y += (collimator.targetY - collimator.y) * 0.12;
+
+  // Subtle underwater current sway when rigging is unlocked
+  const swayOffset = collimator.riggingLocked ? 0 : Math.sin(time * 0.0025) * 0.012;
+
   // Smooth angular tracking
-  let diff = collimator.targetAngle - collimator.angle;
+  let diff = collimator.targetAngle + swayOffset - collimator.angle;
   while (diff > Math.PI) diff -= Math.PI * 2;
   while (diff < -Math.PI) diff += Math.PI * 2;
   collimator.angle += diff * 0.14;
@@ -685,6 +703,18 @@ function drawParticleBeam(time) {
 }
 
 function drawCollimator(time) {
+  // Rigging stabilizer cables anchored to seabed
+  ctx.save();
+  ctx.strokeStyle = collimator.riggingLocked ? 'rgba(80, 255, 160, 0.55)' : 'rgba(130, 170, 190, 0.35)';
+  ctx.lineWidth = collimator.riggingLocked ? 2.5 : 1.5;
+  ctx.beginPath();
+  ctx.moveTo(collimator.x - 18, collimator.y + 12);
+  ctx.lineTo(65, 635);
+  ctx.moveTo(collimator.x + 18, collimator.y + 12);
+  ctx.lineTo(205, 635);
+  ctx.stroke();
+  ctx.restore();
+
   ctx.save();
   ctx.translate(collimator.x, collimator.y);
 
@@ -876,7 +906,13 @@ function drawHUD() {
 
   ctx.fillStyle = 'rgba(170, 220, 235, 0.78)';
   ctx.font = '11px system-ui, -apple-system, sans-serif';
-  ctx.fillText('Aim: Mouse or A/D  •  Fire: Click or Space  •  Aperture: Scroll or W/S', 28, 76);
+  const ballastPct = Math.round(((collimator.y - collimator.minY) / (collimator.maxY - collimator.minY)) * 100);
+  const rigLabel = collimator.riggingLocked ? 'LOCKED' : 'FREE';
+  ctx.fillText(
+    `Aim: Mouse/A,D • Fire: Click/Space • Aperture: Scroll/W,S • Ballast (Q/E): ${ballastPct}% • Rigging (R): ${rigLabel}`,
+    28,
+    76
+  );
 
   // Level 1 Tutorial Instructions
   if (gameState.level === 1 && !gameState.levelComplete) {
