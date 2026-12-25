@@ -414,6 +414,7 @@ const targetApertures = [
     isHit: false,
     isApertureMatched: false,
     charge: 0,
+    locked: false,
   },
   {
     x: targetLocations[1].x,
@@ -425,6 +426,7 @@ const targetApertures = [
     isHit: false,
     isApertureMatched: false,
     charge: 0,
+    locked: false,
   },
 ];
 
@@ -843,13 +845,19 @@ function drawCannonballs() {
 function advanceLevel() {
   gameState.level += 1;
   gameState.targetsCompleted = 0;
-  gameState.targetsInLevel = 3 + (gameState.level - 1);
+  gameState.targetsInLevel = gameState.level === 2 ? 2 : 3 + (gameState.level - 1);
   gameState.levelComplete = false;
   const newTol = Math.max(0.06, 0.12 - (gameState.level - 1) * 0.015);
-  for (const t of targetApertures) {
+  targetApertures.forEach((t, idx) => {
     t.tolerance = newTol;
     t.charge = 0;
-  }
+    t.locked = false;
+    t.locationIndex = (t.locationIndex + idx + 1) % targetLocations.length;
+    const next = targetLocations[t.locationIndex];
+    t.x = next.x;
+    t.y = next.y;
+    t.requiredAperture = next.requiredAperture;
+  });
 }
 
 function updateTargetApertures(time) {
@@ -862,6 +870,8 @@ function updateTargetApertures(time) {
   const sin = Math.sin(collimator.angle);
 
   for (const target of targetApertures) {
+    if (target.locked) continue;
+
     const dx = target.x - nozzleX;
     const dy = target.y - nozzleY;
     const proj = dx * cos + dy * sin;
@@ -884,7 +894,13 @@ function updateTargetApertures(time) {
         gameState.targetsCompleted += 1;
         target.charge = 0;
 
-        if (gameState.targetsCompleted >= gameState.targetsInLevel) {
+        if (gameState.level === 2) {
+          target.locked = true;
+          if (targetApertures.every((t) => t.locked)) {
+            gameState.levelComplete = true;
+            collimator.isFiring = false;
+          }
+        } else if (gameState.targetsCompleted >= gameState.targetsInLevel) {
           gameState.levelComplete = true;
           collimator.isFiring = false;
         } else {
@@ -905,16 +921,18 @@ function drawTargetApertures(time) {
   const pulse = 0.85 + 0.15 * Math.sin(time * 0.006);
 
   for (const target of targetApertures) {
-    const { x, y, radius, requiredAperture, isHit, isApertureMatched, charge } = target;
+    const { x, y, radius, requiredAperture, isHit, isApertureMatched, charge, locked } = target;
 
     ctx.save();
     ctx.translate(x, y);
 
-    const ringColor = isHit && isApertureMatched
-      ? `rgba(80, 255, 160, ${0.9 * pulse})`
-      : isHit
-        ? `rgba(255, 200, 70, ${0.9 * pulse})`
-        : 'rgba(255, 140, 60, 0.65)';
+    const ringColor = locked
+      ? '#50ffa0'
+      : isHit && isApertureMatched
+        ? `rgba(80, 255, 160, ${0.9 * pulse})`
+        : isHit
+          ? `rgba(255, 200, 70, ${0.9 * pulse})`
+          : 'rgba(255, 140, 60, 0.65)';
 
     ctx.strokeStyle = ringColor;
     ctx.lineWidth = 3;
@@ -1008,6 +1026,23 @@ function drawHUD() {
     ctx.font = '13px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(tip, WIDTH / 2, HEIGHT - 27);
+    ctx.textAlign = 'left';
+  }
+
+  // Level 2 Dual-Target Objective Banner
+  if (gameState.level === 2 && !gameState.levelComplete) {
+    ctx.fillStyle = 'rgba(4, 18, 32, 0.78)';
+    ctx.fillRect(WIDTH / 2 - 220, HEIGHT - 48, 440, 32);
+    ctx.strokeStyle = 'rgba(80, 255, 160, 0.35)';
+    ctx.strokeRect(WIDTH / 2 - 220, HEIGHT - 48, 440, 32);
+    ctx.fillStyle = '#c8f4ff';
+    ctx.font = '13px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      `Level 2 Objective: Lock BOTH target apertures (${gameState.targetsCompleted}/2)`,
+      WIDTH / 2,
+      HEIGHT - 27
+    );
     ctx.textAlign = 'left';
   }
 
