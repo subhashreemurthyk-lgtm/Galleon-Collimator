@@ -358,8 +358,10 @@ function render(time) {
   updateAndDrawParticles(time);
 
   updateCollimator(time);
+  updateCannonballs(time);
   updateTargetApertures(time);
   drawParticleBeam(time);
+  drawCannonballs();
   drawTargetApertures(time);
   drawCollimator(time);
   drawHUD();
@@ -385,6 +387,13 @@ const collimator = {
 
 const beamParticles = [];
 const impactSparks = [];
+
+// Shifting Cannonball Obstacles
+const cannonballs = [
+  { baseX: 350, baseY: 380, x: 350, y: 380, r: 16, ampY: 55, speed: 0.0018, phase: 0 },
+  { baseX: 430, baseY: 450, x: 430, y: 450, r: 18, ampY: 65, speed: 0.0014, phase: 2.1 },
+  { baseX: 520, baseY: 360, x: 520, y: 360, r: 15, ampY: 50, speed: 0.0021, phase: 4.2 },
+];
 
 // Target Aperture & Alignment Mechanics
 const targetLocations = [
@@ -528,6 +537,13 @@ function getBeamEndPoint(startX, startY, angle) {
     // Out of bounds
     if (px < 0 || px > WIDTH || py < 0 || py > HEIGHT) {
       return { x: px, y: py, dist: d, hit: false };
+    }
+
+    // Cannonball obstacle collision
+    for (const cb of cannonballs) {
+      if (Math.hypot(px - cb.x, py - cb.y) <= cb.r) {
+        return { x: px, y: py, dist: d, hit: true };
+      }
     }
 
     // Seabed collision
@@ -799,6 +815,31 @@ function drawCollimator(time) {
   ctx.restore();
 }
 
+function updateCannonballs(time) {
+  for (const cb of cannonballs) {
+    cb.x = cb.baseX + Math.cos(time * cb.speed * 0.7 + cb.phase) * 14;
+    cb.y = cb.baseY + Math.sin(time * cb.speed + cb.phase) * cb.ampY;
+  }
+}
+
+function drawCannonballs() {
+  for (const cb of cannonballs) {
+    ctx.save();
+    const grad = ctx.createRadialGradient(cb.x - cb.r * 0.3, cb.y - cb.r * 0.3, 2, cb.x, cb.y, cb.r);
+    grad.addColorStop(0, '#6a7885');
+    grad.addColorStop(0.6, '#2f3842');
+    grad.addColorStop(1, '#12161a');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cb.x, cb.y, cb.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(150, 190, 210, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
 function advanceLevel() {
   gameState.level += 1;
   gameState.targetsCompleted = 0;
@@ -816,6 +857,7 @@ function updateTargetApertures(time) {
 
   const nozzleX = collimator.x + Math.cos(collimator.angle) * collimator.barrelLength;
   const nozzleY = collimator.y + Math.sin(collimator.angle) * collimator.barrelLength;
+  const beamEnd = getBeamEndPoint(nozzleX, nozzleY, collimator.angle);
   const cos = Math.cos(collimator.angle);
   const sin = Math.sin(collimator.angle);
 
@@ -825,7 +867,7 @@ function updateTargetApertures(time) {
     const proj = dx * cos + dy * sin;
 
     let distToBeam = Infinity;
-    if (proj > 0) {
+    if (proj > 0 && proj <= beamEnd.dist + target.radius) {
       const closestX = nozzleX + cos * proj;
       const closestY = nozzleY + sin * proj;
       distToBeam = Math.hypot(target.x - closestX, target.y - closestY);
