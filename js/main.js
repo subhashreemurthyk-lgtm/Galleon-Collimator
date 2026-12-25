@@ -355,7 +355,9 @@ function render(time) {
   updateAndDrawParticles(time);
 
   updateCollimator(time);
+  updateTargetAperture(time);
   drawParticleBeam(time);
+  drawTargetAperture(time);
   drawCollimator(time);
   drawHUD();
 
@@ -376,6 +378,27 @@ const collimator = {
 
 const beamParticles = [];
 const impactSparks = [];
+
+// Target Aperture & Alignment Mechanics
+const targetLocations = [
+  { x: 540, y: 495, requiredAperture: 0.25 },
+  { x: 660, y: 475, requiredAperture: 0.65 },
+  { x: 460, y: 465, requiredAperture: 0.42 },
+  { x: 720, y: 515, requiredAperture: 0.80 },
+];
+
+const targetAperture = {
+  x: targetLocations[0].x,
+  y: targetLocations[0].y,
+  requiredAperture: targetLocations[0].requiredAperture,
+  tolerance: 0.12,
+  radius: 24,
+  locationIndex: 0,
+  isHit: false,
+  isApertureMatched: false,
+  charge: 0, // 0 to 1
+  score: 0,
+};
 
 // Mouse & Keyboard controls
 canvas.addEventListener('mousemove', (e) => {
@@ -671,23 +694,111 @@ function drawCollimator(time) {
   ctx.restore();
 }
 
+function updateTargetAperture(time) {
+  const nozzleX = collimator.x + Math.cos(collimator.angle) * collimator.barrelLength;
+  const nozzleY = collimator.y + Math.sin(collimator.angle) * collimator.barrelLength;
+
+  // Distance from target center to beam ray
+  const dx = targetAperture.x - nozzleX;
+  const dy = targetAperture.y - nozzleY;
+  const proj = dx * Math.cos(collimator.angle) + dy * Math.sin(collimator.angle);
+
+  let distToBeam = Infinity;
+  if (proj > 0) {
+    const closestX = nozzleX + Math.cos(collimator.angle) * proj;
+    const closestY = nozzleY + Math.sin(collimator.angle) * proj;
+    distToBeam = Math.hypot(targetAperture.x - closestX, targetAperture.y - closestY);
+  }
+
+  targetAperture.isHit = collimator.power > 0.5 && distToBeam <= targetAperture.radius;
+  targetAperture.isApertureMatched =
+    Math.abs(collimator.aperture - targetAperture.requiredAperture) <= targetAperture.tolerance;
+
+  if (targetAperture.isHit && targetAperture.isApertureMatched) {
+    targetAperture.charge = Math.min(1, targetAperture.charge + 0.012);
+    if (targetAperture.charge >= 1) {
+      targetAperture.score += 1;
+      targetAperture.charge = 0;
+      targetAperture.locationIndex = (targetAperture.locationIndex + 1) % targetLocations.length;
+      const next = targetLocations[targetAperture.locationIndex];
+      targetAperture.x = next.x;
+      targetAperture.y = next.y;
+      targetAperture.requiredAperture = next.requiredAperture;
+    }
+  } else {
+    targetAperture.charge = Math.max(0, targetAperture.charge - 0.006);
+  }
+}
+
+function drawTargetAperture(time) {
+  const { x, y, radius, requiredAperture, isHit, isApertureMatched, charge } = targetAperture;
+  const pulse = 0.85 + 0.15 * Math.sin(time * 0.006);
+
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Outer housing ring
+  const ringColor = isHit && isApertureMatched
+    ? `rgba(80, 255, 160, ${0.9 * pulse})`
+    : isHit
+      ? `rgba(255, 200, 70, ${0.9 * pulse})`
+      : 'rgba(255, 140, 60, 0.65)';
+
+  ctx.strokeStyle = ringColor;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Inner ring showing required aperture size
+  const reqRadius = 4 + requiredAperture * 16;
+  ctx.strokeStyle = 'rgba(200, 245, 255, 0.75)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.arc(0, 0, reqRadius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Charge progress arc
+  if (charge > 0) {
+    ctx.strokeStyle = '#50ffa0';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * charge);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 function drawHUD() {
   ctx.save();
-  ctx.fillStyle = 'rgba(4, 18, 32, 0.65)';
-  ctx.fillRect(16, 16, 370, 52);
+  ctx.fillStyle = 'rgba(4, 18, 32, 0.72)';
+  ctx.fillRect(16, 16, 430, 72);
   ctx.strokeStyle = 'rgba(100, 220, 255, 0.25)';
   ctx.lineWidth = 1;
-  ctx.strokeRect(16, 16, 370, 52);
+  ctx.strokeRect(16, 16, 430, 72);
 
   ctx.fillStyle = '#c8f4ff';
   ctx.font = '13px system-ui, -apple-system, sans-serif';
   const aperturePct = Math.round(collimator.aperture * 100);
+  const reqPct = Math.round(targetAperture.requiredAperture * 100);
   const status = collimator.isFiring ? 'FIRING' : 'STANDBY';
-  ctx.fillText(`Status: ${status}   |   Aperture: ${aperturePct}%`, 28, 37);
+  ctx.fillText(`Status: ${status}  |  Aperture: ${aperturePct}% (Target: ${reqPct}%)`, 28, 37);
+
+  const alignState = targetAperture.isHit
+    ? targetAperture.isApertureMatched
+      ? 'ALIGNED — CHARGING'
+      : 'HIT — ADJUST APERTURE'
+    : 'SEEKING TARGET';
+  const chargePct = Math.round(targetAperture.charge * 100);
+  ctx.fillStyle = targetAperture.isHit && targetAperture.isApertureMatched ? '#50ffa0' : '#ffd27d';
+  ctx.fillText(`${alignState}  |  Charge: ${chargePct}%  |  Score: ${targetAperture.score}`, 28, 57);
 
   ctx.fillStyle = 'rgba(170, 220, 235, 0.78)';
   ctx.font = '11px system-ui, -apple-system, sans-serif';
-  ctx.fillText('Aim: Mouse or A/D  •  Fire: Click or Space  •  Aperture: Scroll or W/S', 28, 56);
+  ctx.fillText('Aim: Mouse or A/D  •  Fire: Click or Space  •  Aperture: Scroll or W/S', 28, 76);
   ctx.restore();
 }
 
