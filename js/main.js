@@ -400,6 +400,16 @@ const targetAperture = {
   score: 0,
 };
 
+const gameState = {
+  level: 1,
+  targetsInLevel: 3,
+  targetsCompleted: 0,
+  levelComplete: false,
+  hasAimed: false,
+  hasFired: false,
+  hasAdjustedAperture: false,
+};
+
 // Mouse & Keyboard controls
 canvas.addEventListener('mousemove', (e) => {
   const rect = canvas.getBoundingClientRect();
@@ -408,10 +418,18 @@ canvas.addEventListener('mousemove', (e) => {
   const mx = (e.clientX - rect.left) * scaleX;
   const my = (e.clientY - rect.top) * scaleY;
   collimator.targetAngle = Math.atan2(my - collimator.y, mx - collimator.x);
+  gameState.hasAimed = true;
 });
 
 canvas.addEventListener('mousedown', (e) => {
-  if (e.button === 0) collimator.isFiring = true;
+  if (e.button === 0) {
+    if (gameState.levelComplete) {
+      advanceLevel();
+      return;
+    }
+    collimator.isFiring = true;
+    gameState.hasFired = true;
+  }
 });
 
 window.addEventListener('mouseup', (e) => {
@@ -421,19 +439,31 @@ window.addEventListener('mouseup', (e) => {
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
   collimator.aperture = Math.max(0.12, Math.min(1.0, collimator.aperture + e.deltaY * 0.0008));
+  gameState.hasAdjustedAperture = true;
 }, { passive: false });
 
 const keys = {};
 
 window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
+  if (e.code === 'Enter' && gameState.levelComplete) {
+    advanceLevel();
+    return;
+  }
   if (e.code === 'Space') {
     e.preventDefault();
+    if (gameState.levelComplete) {
+      advanceLevel();
+      return;
+    }
     collimator.isFiring = true;
+    gameState.hasFired = true;
   } else if (e.code === 'ArrowUp' || e.code === 'KeyW') {
     collimator.aperture = Math.max(0.12, collimator.aperture - 0.06);
+    gameState.hasAdjustedAperture = true;
   } else if (e.code === 'ArrowDown' || e.code === 'KeyS') {
     collimator.aperture = Math.min(1.0, collimator.aperture + 0.06);
+    gameState.hasAdjustedAperture = true;
   }
 });
 
@@ -694,7 +724,18 @@ function drawCollimator(time) {
   ctx.restore();
 }
 
+function advanceLevel() {
+  gameState.level += 1;
+  gameState.targetsCompleted = 0;
+  gameState.targetsInLevel = 3 + (gameState.level - 1);
+  gameState.levelComplete = false;
+  targetAperture.tolerance = Math.max(0.06, 0.12 - (gameState.level - 1) * 0.015);
+  targetAperture.charge = 0;
+}
+
 function updateTargetAperture(time) {
+  if (gameState.levelComplete) return;
+
   const nozzleX = collimator.x + Math.cos(collimator.angle) * collimator.barrelLength;
   const nozzleY = collimator.y + Math.sin(collimator.angle) * collimator.barrelLength;
 
@@ -718,12 +759,19 @@ function updateTargetAperture(time) {
     targetAperture.charge = Math.min(1, targetAperture.charge + 0.012);
     if (targetAperture.charge >= 1) {
       targetAperture.score += 1;
+      gameState.targetsCompleted += 1;
       targetAperture.charge = 0;
-      targetAperture.locationIndex = (targetAperture.locationIndex + 1) % targetLocations.length;
-      const next = targetLocations[targetAperture.locationIndex];
-      targetAperture.x = next.x;
-      targetAperture.y = next.y;
-      targetAperture.requiredAperture = next.requiredAperture;
+
+      if (gameState.targetsCompleted >= gameState.targetsInLevel) {
+        gameState.levelComplete = true;
+        collimator.isFiring = false;
+      } else {
+        targetAperture.locationIndex = (targetAperture.locationIndex + 1) % targetLocations.length;
+        const next = targetLocations[targetAperture.locationIndex];
+        targetAperture.x = next.x;
+        targetAperture.y = next.y;
+        targetAperture.requiredAperture = next.requiredAperture;
+      }
     }
   } else {
     targetAperture.charge = Math.max(0, targetAperture.charge - 0.006);
@@ -785,7 +833,11 @@ function drawHUD() {
   const aperturePct = Math.round(collimator.aperture * 100);
   const reqPct = Math.round(targetAperture.requiredAperture * 100);
   const status = collimator.isFiring ? 'FIRING' : 'STANDBY';
-  ctx.fillText(`Status: ${status}  |  Aperture: ${aperturePct}% (Target: ${reqPct}%)`, 28, 37);
+  ctx.fillText(
+    `Level ${gameState.level} (${gameState.targetsCompleted}/${gameState.targetsInLevel})  |  ${status}  |  Aperture: ${aperturePct}% (Target: ${reqPct}%)`,
+    28,
+    37
+  );
 
   const alignState = targetAperture.isHit
     ? targetAperture.isApertureMatched
@@ -799,6 +851,55 @@ function drawHUD() {
   ctx.fillStyle = 'rgba(170, 220, 235, 0.78)';
   ctx.font = '11px system-ui, -apple-system, sans-serif';
   ctx.fillText('Aim: Mouse or A/D  •  Fire: Click or Space  •  Aperture: Scroll or W/S', 28, 76);
+
+  // Level 1 Tutorial Instructions
+  if (gameState.level === 1 && !gameState.levelComplete) {
+    let tip = 'Tutorial: 1. Aim at the glowing target ring on the galleon (Mouse or A/D).';
+    if (gameState.hasAimed && !gameState.hasFired) {
+      tip = 'Tutorial: 2. Hold Left Click or Space to fire the particle beam.';
+    } else if (gameState.hasFired && !targetAperture.isApertureMatched) {
+      tip = 'Tutorial: 3. Match the dashed inner ring using Scroll or W/S to charge!';
+    } else if (targetAperture.isHit && targetAperture.isApertureMatched) {
+      tip = 'Great! Hold steady until the target ring charges to 100%.';
+    }
+
+    ctx.fillStyle = 'rgba(4, 18, 32, 0.78)';
+    ctx.fillRect(WIDTH / 2 - 260, HEIGHT - 48, 520, 32);
+    ctx.strokeStyle = 'rgba(100, 220, 255, 0.35)';
+    ctx.strokeRect(WIDTH / 2 - 260, HEIGHT - 48, 520, 32);
+    ctx.fillStyle = '#e0f8ff';
+    ctx.font = '13px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(tip, WIDTH / 2, HEIGHT - 27);
+    ctx.textAlign = 'left';
+  }
+
+  // Level Complete Overlay
+  if (gameState.levelComplete) {
+    ctx.fillStyle = 'rgba(2, 12, 24, 0.72)';
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+    ctx.fillStyle = 'rgba(8, 32, 52, 0.92)';
+    ctx.fillRect(WIDTH / 2 - 210, HEIGHT / 2 - 75, 420, 150);
+    ctx.strokeStyle = '#50ffa0';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(WIDTH / 2 - 210, HEIGHT / 2 - 75, 420, 150);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#50ffa0';
+    ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
+    ctx.fillText(`Level ${gameState.level} Complete!`, WIDTH / 2, HEIGHT / 2 - 22);
+
+    ctx.fillStyle = '#c8f4ff';
+    ctx.font = '15px system-ui, -apple-system, sans-serif';
+    ctx.fillText(`Score: ${targetAperture.score}  •  Next: Level ${gameState.level + 1}`, WIDTH / 2, HEIGHT / 2 + 12);
+
+    ctx.fillStyle = '#ffd27d';
+    ctx.font = '13px system-ui, -apple-system, sans-serif';
+    ctx.fillText('Click anywhere or press Enter / Space to continue', WIDTH / 2, HEIGHT / 2 + 46);
+    ctx.textAlign = 'left';
+  }
+
   ctx.restore();
 }
 
