@@ -354,8 +354,308 @@ function render(time) {
   drawKelp(time);
   updateAndDrawParticles(time);
 
+  updateCollimator(time);
+  drawParticleBeam(time);
+  drawCollimator(time);
+
   requestAnimationFrame(render);
 }
 
-requestAnimationFrame(render);
+// --- Collimator Mechanism & Particle Beam ---
+const collimator = {
+  x: 135,
+  y: 310,
+  angle: 0.18,
+  targetAngle: 0.18,
+  aperture: 0.35, // 0.15 (tight) to 1.0 (wide)
+  isFiring: false,
+  power: 0, // 0 to 1 ramp-up
+  barrelLength: 72,
+};
 
+const beamParticles = [];
+const impactSparks = [];
+
+// Mouse & Keyboard controls
+canvas.addEventListener('mousemove', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = WIDTH / rect.width;
+  const scaleY = HEIGHT / rect.height;
+  const mx = (e.clientX - rect.left) * scaleX;
+  const my = (e.clientY - rect.top) * scaleY;
+  collimator.targetAngle = Math.atan2(my - collimator.y, mx - collimator.x);
+});
+
+canvas.addEventListener('mousedown', (e) => {
+  if (e.button === 0) collimator.isFiring = true;
+});
+
+window.addEventListener('mouseup', (e) => {
+  if (e.button === 0) collimator.isFiring = false;
+});
+
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  collimator.aperture = Math.max(0.12, Math.min(1.0, collimator.aperture + e.deltaY * 0.0008));
+}, { passive: false });
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space') {
+    e.preventDefault();
+    collimator.isFiring = true;
+  } else if (e.code === 'ArrowUp' || e.code === 'KeyW') {
+    collimator.aperture = Math.max(0.12, collimator.aperture - 0.06);
+  } else if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+    collimator.aperture = Math.min(1.0, collimator.aperture + 0.06);
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') collimator.isFiring = false;
+});
+
+function getBeamEndPoint(startX, startY, angle) {
+  const maxDist = 1350;
+  const step = 12;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+
+  for (let d = 20; d < maxDist; d += step) {
+    const px = startX + cos * d;
+    const py = startY + sin * d;
+
+    // Out of bounds
+    if (px < 0 || px > WIDTH || py < 0 || py > HEIGHT) {
+      return { x: px, y: py, dist: d, hit: false };
+    }
+
+    // Seabed collision
+    if (py >= 630) {
+      return { x: px, y: py, dist: d, hit: true };
+    }
+
+    // Sunken galleon hull approximate bounding box
+    if (px > 365 && px < 825 && py > 495 && py < 625) {
+      return { x: px, y: py, dist: d, hit: true };
+    }
+  }
+  return { x: startX + cos * maxDist, y: startY + sin * maxDist, dist: maxDist, hit: false };
+}
+
+function updateCollimator(time) {
+  // Smooth angular tracking
+  let diff = collimator.targetAngle - collimator.angle;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  collimator.angle += diff * 0.14;
+
+  // Power ramp up/down
+  if (collimator.isFiring) {
+    collimator.power = Math.min(1, collimator.power + 0.08);
+  } else {
+    collimator.power = Math.max(0, collimator.power - 0.06);
+  }
+
+  const nozzleX = collimator.x + Math.cos(collimator.angle) * collimator.barrelLength;
+  const nozzleY = collimator.y + Math.sin(collimator.angle) * collimator.barrelLength;
+  const end = getBeamEndPoint(nozzleX, nozzleY, collimator.angle);
+
+  // Spawn collimated beam particles when active
+  if (collimator.power > 0.1) {
+    const count = Math.floor(4 * collimator.power);
+    const spread = collimator.aperture * 0.045;
+    for (let i = 0; i < count; i++) {
+      const pAngle = collimator.angle + (Math.random() - 0.5) * spread;
+      const speed = 12 + Math.random() * 8;
+      beamParticles.push({
+        x: nozzleX + (Math.random() - 0.5) * 4,
+        y: nozzleY + (Math.random() - 0.5) * 4,
+        vx: Math.cos(pAngle) * speed,
+        vy: Math.sin(pAngle) * speed,
+        life: 1.0,
+        maxDist: end.dist,
+        traveled: 0,
+        size: 1.5 + Math.random() * 2.2,
+      });
+    }
+
+    // Spawn impact sparks if hitting galleon or seabed
+    if (end.hit && Math.random() < 0.75 * collimator.power) {
+      for (let i = 0; i < 2; i++) {
+        const sparkAngle = collimator.angle + Math.PI + (Math.random() - 0.5) * 1.6;
+        const sparkSpeed = 1.5 + Math.random() * 3.5;
+        impactSparks.push({
+          x: end.x,
+          y: end.y,
+          vx: Math.cos(sparkAngle) * sparkSpeed,
+          vy: Math.sin(sparkAngle) * sparkSpeed - 0.5,
+          life: 1.0,
+          size: 1.5 + Math.random() * 2.5,
+        });
+      }
+    }
+  }
+
+  // Update beam particles
+  for (let i = beamParticles.length - 1; i >= 0; i--) {
+    const p = beamParticles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.traveled += Math.hypot(p.vx, p.vy);
+    p.life -= 0.015;
+    if (p.life <= 0 || p.traveled >= p.maxDist) {
+      beamParticles.splice(i, 1);
+    }
+  }
+
+  // Update impact sparks
+  for (let i = impactSparks.length - 1; i >= 0; i--) {
+    const s = impactSparks[i];
+    s.x += s.vx;
+    s.y += s.vy;
+    s.vy += 0.04; // slight underwater drag/gravity
+    s.life -= 0.04;
+    if (s.life <= 0) {
+      impactSparks.splice(i, 1);
+    }
+  }
+}
+
+function drawParticleBeam(time) {
+  const nozzleX = collimator.x + Math.cos(collimator.angle) * collimator.barrelLength;
+  const nozzleY = collimator.y + Math.sin(collimator.angle) * collimator.barrelLength;
+  const end = getBeamEndPoint(nozzleX, nozzleY, collimator.angle);
+
+  // Subtle aiming laser guide when idle
+  if (collimator.power < 0.05) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(100, 240, 255, 0.14)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([6, 8]);
+    ctx.beginPath();
+    ctx.moveTo(nozzleX, nozzleY);
+    ctx.lineTo(end.x, end.y);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  const beamWidth = (6 + collimator.aperture * 18) * collimator.power;
+  const pulse = 0.88 + 0.12 * Math.sin(time * 0.025);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  // Outer plasma aura
+  const outerGrad = ctx.createLinearGradient(nozzleX, nozzleY, end.x, end.y);
+  outerGrad.addColorStop(0, `rgba(0, 220, 255, ${0.45 * collimator.power * pulse})`);
+  outerGrad.addColorStop(0.7, `rgba(0, 170, 255, ${0.28 * collimator.power * pulse})`);
+  outerGrad.addColorStop(1, `rgba(0, 120, 255, ${0.05 * collimator.power})`);
+
+  ctx.strokeStyle = outerGrad;
+  ctx.lineWidth = beamWidth * 2.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(nozzleX, nozzleY);
+  ctx.lineTo(end.x, end.y);
+  ctx.stroke();
+
+  // Inner collimated core
+  ctx.strokeStyle = `rgba(210, 252, 255, ${0.85 * collimator.power * pulse})`;
+  ctx.lineWidth = beamWidth * 0.45;
+  ctx.beginPath();
+  ctx.moveTo(nozzleX, nozzleY);
+  ctx.lineTo(end.x, end.y);
+  ctx.stroke();
+
+  // High-velocity beam particles
+  for (const p of beamParticles) {
+    ctx.fillStyle = `rgba(180, 250, 255, ${p.life * 0.9})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Impact flare
+  if (end.hit) {
+    const flareRadius = (18 + collimator.aperture * 14) * collimator.power * pulse;
+    const flareGrad = ctx.createRadialGradient(end.x, end.y, 2, end.x, end.y, flareRadius);
+    flareGrad.addColorStop(0, `rgba(255, 255, 255, ${0.9 * collimator.power})`);
+    flareGrad.addColorStop(0.4, `rgba(80, 235, 255, ${0.6 * collimator.power})`);
+    flareGrad.addColorStop(1, 'rgba(0, 150, 255, 0)');
+    ctx.fillStyle = flareGrad;
+    ctx.beginPath();
+    ctx.arc(end.x, end.y, flareRadius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Impact sparks
+  for (const s of impactSparks) {
+    ctx.fillStyle = `rgba(140, 245, 255, ${s.life})`;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawCollimator(time) {
+  ctx.save();
+  ctx.translate(collimator.x, collimator.y);
+
+  // Mounting tripod / underwater stand
+  ctx.strokeStyle = '#2a3842';
+  ctx.lineWidth = 7;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, 10);
+  ctx.lineTo(-28, 78);
+  ctx.moveTo(0, 10);
+  ctx.lineTo(26, 78);
+  ctx.stroke();
+
+  // Rotate barrel assembly
+  ctx.rotate(collimator.angle);
+
+  // Rear housing (brass & dark steel)
+  ctx.fillStyle = '#33424d';
+  ctx.fillRect(-26, -18, 48, 36);
+  ctx.strokeStyle = '#576b7a';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(-26, -18, 48, 36);
+
+  // Glowing energy core
+  const coreGlow = 0.5 + 0.5 * collimator.power + 0.1 * Math.sin(time * 0.008);
+  ctx.fillStyle = `rgba(60, 235, 255, ${Math.min(1, coreGlow)})`;
+  ctx.beginPath();
+  ctx.arc(-4, 0, 8, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Collimator barrel
+  ctx.fillStyle = '#4a5c68';
+  ctx.fillRect(22, -11, 36, 22);
+
+  // Focusing / aperture rings (slide closer/wider based on aperture)
+  const slitOffset = 4 + collimator.aperture * 8;
+  ctx.fillStyle = '#b88644'; // brass rings
+  ctx.fillRect(32, -15, 6, 30);
+  ctx.fillRect(46, -15, 6, 30);
+
+  // Nozzle / collimator slit jaws
+  ctx.fillStyle = '#222d36';
+  ctx.fillRect(58, -14, 14, 14 - slitOffset * 0.4);
+  ctx.fillRect(58, slitOffset * 0.4, 14, 14 - slitOffset * 0.4);
+
+  // Nozzle glow when firing
+  if (collimator.power > 0.05) {
+    ctx.fillStyle = `rgba(160, 250, 255, ${0.8 * collimator.power})`;
+    ctx.beginPath();
+    ctx.arc(collimator.barrelLength, 0, 4 + collimator.aperture * 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+requestAnimationFrame(render);
