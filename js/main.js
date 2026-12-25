@@ -357,6 +357,7 @@ function render(time) {
   updateCollimator(time);
   drawParticleBeam(time);
   drawCollimator(time);
+  drawHUD();
 
   requestAnimationFrame(render);
 }
@@ -399,7 +400,10 @@ canvas.addEventListener('wheel', (e) => {
   collimator.aperture = Math.max(0.12, Math.min(1.0, collimator.aperture + e.deltaY * 0.0008));
 }, { passive: false });
 
+const keys = {};
+
 window.addEventListener('keydown', (e) => {
+  keys[e.code] = true;
   if (e.code === 'Space') {
     e.preventDefault();
     collimator.isFiring = true;
@@ -411,6 +415,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
+  keys[e.code] = false;
   if (e.code === 'Space') collimator.isFiring = false;
 });
 
@@ -443,6 +448,14 @@ function getBeamEndPoint(startX, startY, angle) {
 }
 
 function updateCollimator(time) {
+  // Keyboard aiming (A/D or Left/Right)
+  if (keys['KeyA'] || keys['ArrowLeft']) {
+    collimator.targetAngle -= 0.035;
+  }
+  if (keys['KeyD'] || keys['ArrowRight']) {
+    collimator.targetAngle += 0.035;
+  }
+
   // Smooth angular tracking
   let diff = collimator.targetAngle - collimator.angle;
   while (diff > Math.PI) diff -= Math.PI * 2;
@@ -655,6 +668,26 @@ function drawCollimator(time) {
     ctx.fill();
   }
 
+  ctx.restore();
+}
+
+function drawHUD() {
+  ctx.save();
+  ctx.fillStyle = 'rgba(4, 18, 32, 0.65)';
+  ctx.fillRect(16, 16, 370, 52);
+  ctx.strokeStyle = 'rgba(100, 220, 255, 0.25)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(16, 16, 370, 52);
+
+  ctx.fillStyle = '#c8f4ff';
+  ctx.font = '13px system-ui, -apple-system, sans-serif';
+  const aperturePct = Math.round(collimator.aperture * 100);
+  const status = collimator.isFiring ? 'FIRING' : 'STANDBY';
+  ctx.fillText(`Status: ${status}   |   Aperture: ${aperturePct}%`, 28, 37);
+
+  ctx.fillStyle = 'rgba(170, 220, 235, 0.78)';
+  ctx.font = '11px system-ui, -apple-system, sans-serif';
+  ctx.fillText('Aim: Mouse or A/D  •  Fire: Click or Space  •  Aperture: Scroll or W/S', 28, 56);
   ctx.restore();
 }
 
