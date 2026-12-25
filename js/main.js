@@ -355,9 +355,9 @@ function render(time) {
   updateAndDrawParticles(time);
 
   updateCollimator(time);
-  updateTargetAperture(time);
+  updateTargetApertures(time);
   drawParticleBeam(time);
-  drawTargetAperture(time);
+  drawTargetApertures(time);
   drawCollimator(time);
   drawHUD();
 
@@ -387,23 +387,36 @@ const targetLocations = [
   { x: 720, y: 515, requiredAperture: 0.80 },
 ];
 
-const targetAperture = {
-  x: targetLocations[0].x,
-  y: targetLocations[0].y,
-  requiredAperture: targetLocations[0].requiredAperture,
-  tolerance: 0.12,
-  radius: 24,
-  locationIndex: 0,
-  isHit: false,
-  isApertureMatched: false,
-  charge: 0, // 0 to 1
-  score: 0,
-};
+const targetApertures = [
+  {
+    x: targetLocations[0].x,
+    y: targetLocations[0].y,
+    requiredAperture: targetLocations[0].requiredAperture,
+    tolerance: 0.12,
+    radius: 24,
+    locationIndex: 0,
+    isHit: false,
+    isApertureMatched: false,
+    charge: 0,
+  },
+  {
+    x: targetLocations[1].x,
+    y: targetLocations[1].y,
+    requiredAperture: targetLocations[1].requiredAperture,
+    tolerance: 0.12,
+    radius: 24,
+    locationIndex: 1,
+    isHit: false,
+    isApertureMatched: false,
+    charge: 0,
+  },
+];
 
 const gameState = {
   level: 1,
   targetsInLevel: 3,
   targetsCompleted: 0,
+  score: 0,
   levelComplete: false,
   hasAimed: false,
   hasFired: false,
@@ -729,95 +742,101 @@ function advanceLevel() {
   gameState.targetsCompleted = 0;
   gameState.targetsInLevel = 3 + (gameState.level - 1);
   gameState.levelComplete = false;
-  targetAperture.tolerance = Math.max(0.06, 0.12 - (gameState.level - 1) * 0.015);
-  targetAperture.charge = 0;
+  const newTol = Math.max(0.06, 0.12 - (gameState.level - 1) * 0.015);
+  for (const t of targetApertures) {
+    t.tolerance = newTol;
+    t.charge = 0;
+  }
 }
 
-function updateTargetAperture(time) {
+function updateTargetApertures(time) {
   if (gameState.levelComplete) return;
 
   const nozzleX = collimator.x + Math.cos(collimator.angle) * collimator.barrelLength;
   const nozzleY = collimator.y + Math.sin(collimator.angle) * collimator.barrelLength;
+  const cos = Math.cos(collimator.angle);
+  const sin = Math.sin(collimator.angle);
 
-  // Distance from target center to beam ray
-  const dx = targetAperture.x - nozzleX;
-  const dy = targetAperture.y - nozzleY;
-  const proj = dx * Math.cos(collimator.angle) + dy * Math.sin(collimator.angle);
+  for (const target of targetApertures) {
+    const dx = target.x - nozzleX;
+    const dy = target.y - nozzleY;
+    const proj = dx * cos + dy * sin;
 
-  let distToBeam = Infinity;
-  if (proj > 0) {
-    const closestX = nozzleX + Math.cos(collimator.angle) * proj;
-    const closestY = nozzleY + Math.sin(collimator.angle) * proj;
-    distToBeam = Math.hypot(targetAperture.x - closestX, targetAperture.y - closestY);
-  }
-
-  targetAperture.isHit = collimator.power > 0.5 && distToBeam <= targetAperture.radius;
-  targetAperture.isApertureMatched =
-    Math.abs(collimator.aperture - targetAperture.requiredAperture) <= targetAperture.tolerance;
-
-  if (targetAperture.isHit && targetAperture.isApertureMatched) {
-    targetAperture.charge = Math.min(1, targetAperture.charge + 0.012);
-    if (targetAperture.charge >= 1) {
-      targetAperture.score += 1;
-      gameState.targetsCompleted += 1;
-      targetAperture.charge = 0;
-
-      if (gameState.targetsCompleted >= gameState.targetsInLevel) {
-        gameState.levelComplete = true;
-        collimator.isFiring = false;
-      } else {
-        targetAperture.locationIndex = (targetAperture.locationIndex + 1) % targetLocations.length;
-        const next = targetLocations[targetAperture.locationIndex];
-        targetAperture.x = next.x;
-        targetAperture.y = next.y;
-        targetAperture.requiredAperture = next.requiredAperture;
-      }
+    let distToBeam = Infinity;
+    if (proj > 0) {
+      const closestX = nozzleX + cos * proj;
+      const closestY = nozzleY + sin * proj;
+      distToBeam = Math.hypot(target.x - closestX, target.y - closestY);
     }
-  } else {
-    targetAperture.charge = Math.max(0, targetAperture.charge - 0.006);
+
+    target.isHit = collimator.power > 0.5 && distToBeam <= target.radius;
+    target.isApertureMatched =
+      Math.abs(collimator.aperture - target.requiredAperture) <= target.tolerance;
+
+    if (target.isHit && target.isApertureMatched) {
+      target.charge = Math.min(1, target.charge + 0.012);
+      if (target.charge >= 1) {
+        gameState.score += 1;
+        gameState.targetsCompleted += 1;
+        target.charge = 0;
+
+        if (gameState.targetsCompleted >= gameState.targetsInLevel) {
+          gameState.levelComplete = true;
+          collimator.isFiring = false;
+        } else {
+          target.locationIndex = (target.locationIndex + 2) % targetLocations.length;
+          const next = targetLocations[target.locationIndex];
+          target.x = next.x;
+          target.y = next.y;
+          target.requiredAperture = next.requiredAperture;
+        }
+      }
+    } else {
+      target.charge = Math.max(0, target.charge - 0.006);
+    }
   }
 }
 
-function drawTargetAperture(time) {
-  const { x, y, radius, requiredAperture, isHit, isApertureMatched, charge } = targetAperture;
+function drawTargetApertures(time) {
   const pulse = 0.85 + 0.15 * Math.sin(time * 0.006);
 
-  ctx.save();
-  ctx.translate(x, y);
+  for (const target of targetApertures) {
+    const { x, y, radius, requiredAperture, isHit, isApertureMatched, charge } = target;
 
-  // Outer housing ring
-  const ringColor = isHit && isApertureMatched
-    ? `rgba(80, 255, 160, ${0.9 * pulse})`
-    : isHit
-      ? `rgba(255, 200, 70, ${0.9 * pulse})`
-      : 'rgba(255, 140, 60, 0.65)';
+    ctx.save();
+    ctx.translate(x, y);
 
-  ctx.strokeStyle = ringColor;
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.arc(0, 0, radius, 0, Math.PI * 2);
-  ctx.stroke();
+    const ringColor = isHit && isApertureMatched
+      ? `rgba(80, 255, 160, ${0.9 * pulse})`
+      : isHit
+        ? `rgba(255, 200, 70, ${0.9 * pulse})`
+        : 'rgba(255, 140, 60, 0.65)';
 
-  // Inner ring showing required aperture size
-  const reqRadius = 4 + requiredAperture * 16;
-  ctx.strokeStyle = 'rgba(200, 245, 255, 0.75)';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([4, 4]);
-  ctx.beginPath();
-  ctx.arc(0, 0, reqRadius, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Charge progress arc
-  if (charge > 0) {
-    ctx.strokeStyle = '#50ffa0';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.arc(0, 0, radius + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * charge);
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
     ctx.stroke();
-  }
 
-  ctx.restore();
+    const reqRadius = 4 + requiredAperture * 16;
+    ctx.strokeStyle = 'rgba(200, 245, 255, 0.75)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(0, 0, reqRadius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (charge > 0) {
+      ctx.strokeStyle = '#50ffa0';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * charge);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
 }
 
 function drawHUD() {
@@ -831,22 +850,24 @@ function drawHUD() {
   ctx.fillStyle = '#c8f4ff';
   ctx.font = '13px system-ui, -apple-system, sans-serif';
   const aperturePct = Math.round(collimator.aperture * 100);
-  const reqPct = Math.round(targetAperture.requiredAperture * 100);
+  const req1 = Math.round(targetApertures[0].requiredAperture * 100);
+  const req2 = Math.round(targetApertures[1].requiredAperture * 100);
   const status = collimator.isFiring ? 'FIRING' : 'STANDBY';
   ctx.fillText(
-    `Level ${gameState.level} (${gameState.targetsCompleted}/${gameState.targetsInLevel})  |  ${status}  |  Aperture: ${aperturePct}% (Target: ${reqPct}%)`,
+    `Level ${gameState.level} (${gameState.targetsCompleted}/${gameState.targetsInLevel})  |  ${status}  |  Aperture: ${aperturePct}% (Targets: ${req1}%, ${req2}%)`,
     28,
     37
   );
 
-  const alignState = targetAperture.isHit
-    ? targetAperture.isApertureMatched
+  const activeHit = targetApertures.find((t) => t.isHit);
+  const alignState = activeHit
+    ? activeHit.isApertureMatched
       ? 'ALIGNED — CHARGING'
       : 'HIT — ADJUST APERTURE'
-    : 'SEEKING TARGET';
-  const chargePct = Math.round(targetAperture.charge * 100);
-  ctx.fillStyle = targetAperture.isHit && targetAperture.isApertureMatched ? '#50ffa0' : '#ffd27d';
-  ctx.fillText(`${alignState}  |  Charge: ${chargePct}%  |  Score: ${targetAperture.score}`, 28, 57);
+    : 'SEEKING TARGETS';
+  const chargePct = activeHit ? Math.round(activeHit.charge * 100) : 0;
+  ctx.fillStyle = activeHit && activeHit.isApertureMatched ? '#50ffa0' : '#ffd27d';
+  ctx.fillText(`${alignState}  |  Charge: ${chargePct}%  |  Score: ${gameState.score}`, 28, 57);
 
   ctx.fillStyle = 'rgba(170, 220, 235, 0.78)';
   ctx.font = '11px system-ui, -apple-system, sans-serif';
@@ -854,12 +875,12 @@ function drawHUD() {
 
   // Level 1 Tutorial Instructions
   if (gameState.level === 1 && !gameState.levelComplete) {
-    let tip = 'Tutorial: 1. Aim at the glowing target ring on the galleon (Mouse or A/D).';
+    let tip = 'Tutorial: 1. Aim at either glowing target ring on the galleon (Mouse or A/D).';
     if (gameState.hasAimed && !gameState.hasFired) {
       tip = 'Tutorial: 2. Hold Left Click or Space to fire the particle beam.';
-    } else if (gameState.hasFired && !targetAperture.isApertureMatched) {
+    } else if (gameState.hasFired && (!activeHit || !activeHit.isApertureMatched)) {
       tip = 'Tutorial: 3. Match the dashed inner ring using Scroll or W/S to charge!';
-    } else if (targetAperture.isHit && targetAperture.isApertureMatched) {
+    } else if (activeHit && activeHit.isApertureMatched) {
       tip = 'Great! Hold steady until the target ring charges to 100%.';
     }
 
@@ -892,7 +913,7 @@ function drawHUD() {
 
     ctx.fillStyle = '#c8f4ff';
     ctx.font = '15px system-ui, -apple-system, sans-serif';
-    ctx.fillText(`Score: ${targetAperture.score}  •  Next: Level ${gameState.level + 1}`, WIDTH / 2, HEIGHT / 2 + 12);
+    ctx.fillText(`Score: ${gameState.score}  •  Next: Level ${gameState.level + 1}`, WIDTH / 2, HEIGHT / 2 + 12);
 
     ctx.fillStyle = '#ffd27d';
     ctx.font = '13px system-ui, -apple-system, sans-serif';
