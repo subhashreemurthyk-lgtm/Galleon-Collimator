@@ -526,6 +526,22 @@ window.addEventListener('keyup', (e) => {
   if (e.code === 'Space') collimator.isFiring = false;
 });
 
+function getBeamPaths() {
+  const cos = Math.cos(collimator.angle);
+  const sin = Math.sin(collimator.angle);
+  const nozzleX = collimator.x + cos * collimator.barrelLength;
+  const nozzleY = collimator.y + sin * collimator.barrelLength;
+  const perpX = -sin;
+  const perpY = cos;
+  const spacing = 8 + collimator.aperture * 14;
+
+  return [
+    { x: nozzleX, y: nozzleY },
+    { x: nozzleX + perpX * spacing, y: nozzleY + perpY * spacing },
+    { x: nozzleX - perpX * spacing, y: nozzleY - perpY * spacing },
+  ];
+}
+
 function getBeamEndPoint(startX, startY, angle) {
   const maxDist = 1350;
   const step = 12;
@@ -595,37 +611,32 @@ function updateCollimator(time) {
     collimator.power = Math.max(0, collimator.power - 0.06);
   }
 
-  const nozzleX = collimator.x + Math.cos(collimator.angle) * collimator.barrelLength;
-  const nozzleY = collimator.y + Math.sin(collimator.angle) * collimator.barrelLength;
-  const end = getBeamEndPoint(nozzleX, nozzleY, collimator.angle);
+  const paths = getBeamPaths();
 
-  // Spawn parallel collimated beam particles when active
+  // Spawn parallel collimated beam particles across all beam paths
   if (collimator.power > 0.1) {
-    const count = Math.floor(4 * collimator.power);
-    const beamHalfWidth = 3 + collimator.aperture * 9;
+    const countPerPath = Math.max(1, Math.floor(2 * collimator.power));
     const cos = Math.cos(collimator.angle);
     const sin = Math.sin(collimator.angle);
-    const perpX = -sin;
-    const perpY = cos;
 
-    for (let i = 0; i < count; i++) {
-      const lateralOffset = (Math.random() * 2 - 1) * beamHalfWidth;
-      const speed = 12 + Math.random() * 8;
-      beamParticles.push({
-        x: nozzleX + perpX * lateralOffset,
-        y: nozzleY + perpY * lateralOffset,
-        vx: cos * speed,
-        vy: sin * speed,
-        life: 1.0,
-        maxDist: end.dist,
-        traveled: 0,
-        size: 1.5 + Math.random() * 2.2,
-      });
-    }
+    for (const path of paths) {
+      const end = getBeamEndPoint(path.x, path.y, collimator.angle);
+      for (let i = 0; i < countPerPath; i++) {
+        const speed = 12 + Math.random() * 8;
+        beamParticles.push({
+          x: path.x,
+          y: path.y,
+          vx: cos * speed,
+          vy: sin * speed,
+          life: 1.0,
+          maxDist: end.dist,
+          traveled: 0,
+          size: 1.5 + Math.random() * 2.0,
+        });
+      }
 
-    // Spawn impact sparks if hitting galleon or seabed
-    if (end.hit && Math.random() < 0.75 * collimator.power) {
-      for (let i = 0; i < 2; i++) {
+      // Spawn impact sparks if hitting galleon, cannonball, or seabed
+      if (end.hit && Math.random() < 0.45 * collimator.power) {
         const sparkAngle = collimator.angle + Math.PI + (Math.random() - 0.5) * 1.6;
         const sparkSpeed = 1.5 + Math.random() * 3.5;
         impactSparks.push({
@@ -669,51 +680,69 @@ function updateCollimator(time) {
 }
 
 function drawParticleBeam(time) {
-  const nozzleX = collimator.x + Math.cos(collimator.angle) * collimator.barrelLength;
-  const nozzleY = collimator.y + Math.sin(collimator.angle) * collimator.barrelLength;
-  const end = getBeamEndPoint(nozzleX, nozzleY, collimator.angle);
+  const paths = getBeamPaths();
 
-  // Subtle aiming laser guide when idle
+  // Subtle aiming laser guides when idle
   if (collimator.power < 0.05) {
     ctx.save();
     ctx.strokeStyle = 'rgba(100, 240, 255, 0.14)';
     ctx.lineWidth = 1;
     ctx.setLineDash([6, 8]);
-    ctx.beginPath();
-    ctx.moveTo(nozzleX, nozzleY);
-    ctx.lineTo(end.x, end.y);
-    ctx.stroke();
+    for (const path of paths) {
+      const end = getBeamEndPoint(path.x, path.y, collimator.angle);
+      ctx.beginPath();
+      ctx.moveTo(path.x, path.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.stroke();
+    }
     ctx.restore();
     return;
   }
 
-  const beamWidth = (6 + collimator.aperture * 18) * collimator.power;
+  const beamWidth = (4 + collimator.aperture * 8) * collimator.power;
   const pulse = 0.88 + 0.12 * Math.sin(time * 0.025);
 
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
 
-  // Outer plasma aura
-  const outerGrad = ctx.createLinearGradient(nozzleX, nozzleY, end.x, end.y);
-  outerGrad.addColorStop(0, `rgba(0, 220, 255, ${0.45 * collimator.power * pulse})`);
-  outerGrad.addColorStop(0.7, `rgba(0, 170, 255, ${0.28 * collimator.power * pulse})`);
-  outerGrad.addColorStop(1, `rgba(0, 120, 255, ${0.05 * collimator.power})`);
+  for (const path of paths) {
+    const end = getBeamEndPoint(path.x, path.y, collimator.angle);
 
-  ctx.strokeStyle = outerGrad;
-  ctx.lineWidth = beamWidth * 2.2;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(nozzleX, nozzleY);
-  ctx.lineTo(end.x, end.y);
-  ctx.stroke();
+    // Outer plasma aura
+    const outerGrad = ctx.createLinearGradient(path.x, path.y, end.x, end.y);
+    outerGrad.addColorStop(0, `rgba(0, 220, 255, ${0.42 * collimator.power * pulse})`);
+    outerGrad.addColorStop(0.7, `rgba(0, 170, 255, ${0.25 * collimator.power * pulse})`);
+    outerGrad.addColorStop(1, `rgba(0, 120, 255, ${0.05 * collimator.power})`);
 
-  // Inner collimated core
-  ctx.strokeStyle = `rgba(210, 252, 255, ${0.85 * collimator.power * pulse})`;
-  ctx.lineWidth = beamWidth * 0.45;
-  ctx.beginPath();
-  ctx.moveTo(nozzleX, nozzleY);
-  ctx.lineTo(end.x, end.y);
-  ctx.stroke();
+    ctx.strokeStyle = outerGrad;
+    ctx.lineWidth = beamWidth * 2.0;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(path.x, path.y);
+    ctx.lineTo(end.x, end.y);
+    ctx.stroke();
+
+    // Inner collimated core
+    ctx.strokeStyle = `rgba(210, 252, 255, ${0.85 * collimator.power * pulse})`;
+    ctx.lineWidth = beamWidth * 0.45;
+    ctx.beginPath();
+    ctx.moveTo(path.x, path.y);
+    ctx.lineTo(end.x, end.y);
+    ctx.stroke();
+
+    // Impact flare
+    if (end.hit) {
+      const flareRadius = (14 + collimator.aperture * 10) * collimator.power * pulse;
+      const flareGrad = ctx.createRadialGradient(end.x, end.y, 2, end.x, end.y, flareRadius);
+      flareGrad.addColorStop(0, `rgba(255, 255, 255, ${0.85 * collimator.power})`);
+      flareGrad.addColorStop(0.4, `rgba(80, 235, 255, ${0.55 * collimator.power})`);
+      flareGrad.addColorStop(1, 'rgba(0, 150, 255, 0)');
+      ctx.fillStyle = flareGrad;
+      ctx.beginPath();
+      ctx.arc(end.x, end.y, flareRadius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
 
   // High-velocity beam particles
   for (const p of beamParticles) {
@@ -863,27 +892,31 @@ function advanceLevel() {
 function updateTargetApertures(time) {
   if (gameState.levelComplete) return;
 
-  const nozzleX = collimator.x + Math.cos(collimator.angle) * collimator.barrelLength;
-  const nozzleY = collimator.y + Math.sin(collimator.angle) * collimator.barrelLength;
-  const beamEnd = getBeamEndPoint(nozzleX, nozzleY, collimator.angle);
+  const paths = getBeamPaths();
   const cos = Math.cos(collimator.angle);
   const sin = Math.sin(collimator.angle);
 
   for (const target of targetApertures) {
     if (target.locked) continue;
 
-    const dx = target.x - nozzleX;
-    const dy = target.y - nozzleY;
-    const proj = dx * cos + dy * sin;
+    let hitByAnyPath = false;
+    for (const path of paths) {
+      const beamEnd = getBeamEndPoint(path.x, path.y, collimator.angle);
+      const dx = target.x - path.x;
+      const dy = target.y - path.y;
+      const proj = dx * cos + dy * sin;
 
-    let distToBeam = Infinity;
-    if (proj > 0 && proj <= beamEnd.dist + target.radius) {
-      const closestX = nozzleX + cos * proj;
-      const closestY = nozzleY + sin * proj;
-      distToBeam = Math.hypot(target.x - closestX, target.y - closestY);
+      if (proj > 0 && proj <= beamEnd.dist + target.radius) {
+        const closestX = path.x + cos * proj;
+        const closestY = path.y + sin * proj;
+        if (Math.hypot(target.x - closestX, target.y - closestY) <= target.radius) {
+          hitByAnyPath = true;
+          break;
+        }
+      }
     }
 
-    target.isHit = collimator.power > 0.5 && distToBeam <= target.radius;
+    target.isHit = collimator.power > 0.5 && hitByAnyPath;
     target.isApertureMatched =
       Math.abs(collimator.aperture - target.requiredAperture) <= target.tolerance;
 
